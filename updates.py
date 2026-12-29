@@ -12,10 +12,10 @@ import threading
 import urllib.request
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtWidgets import QDialog, QLabel, QMessageBox, QProgressBar, QVBoxLayout
 
-VERSION = "6.3.2"
+VERSION = "6.3.3"
 REPO = "darkalvaro/Myrage-Torrents"
 ASSET = "Myrage-Torrents.exe"
 
@@ -157,7 +157,18 @@ def check(window):
             if not accepted or window.closing:
                 return
             target = Path(sys.executable).resolve()
-            window.notify("Baixando atualização…")
+            progress = QDialog(window)
+            progress.setWindowTitle("Atualizando…")
+            progress.setWindowFlag(Qt.WindowCloseButtonHint, False)
+            progress.setWindowModality(Qt.WindowModal)
+            progress.setMinimumWidth(320)
+            content = QVBoxLayout(progress)
+            status = QLabel(f"Baixando a versão {asset['version']}…")
+            content.addWidget(status)
+            bar = QProgressBar()
+            bar.setRange(0, 0)
+            content.addWidget(bar)
+            progress.show()
 
             def ready(staged, error):
                 if not error and not window.closing:
@@ -166,8 +177,11 @@ def check(window):
                     except OSError as failure:
                         error = failure
                     else:
+                        status.setText("Salvando a fila e reiniciando…")
                         window.close()
                         return
+                progress.close()
+                progress.deleteLater()
                 if staged:
                     shutil.rmtree(staged.parent, ignore_errors=True)
                 if error and not window.closing:
