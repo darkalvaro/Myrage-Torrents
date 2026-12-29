@@ -22,8 +22,8 @@ python -m PyInstaller "Myrage Torrents.spec"
 
 ## Publicar uma atualização
 
-1. Altere VERSION em updates.py para uma versão superior, por exemplo 6.3.0.
+1. Altere VERSION em updates.py para uma versão superior, por exemplo 6.4.0.
 2. Compile e teste. Envie as alterações ao GitHub.
-3. Em Releases, crie uma versão pública estável com a tag correspondente, por exemplo v6.3.0. Anexe o executável gerado em dist e marque a versão como a mais recente.
+3. Em Releases, crie uma versão pública estável com a tag correspondente, por exemplo v6.4.0. Anexe o executável gerado em dist com o nome Myrage-Torrents.exe e marque a versão como a mais recente.
 
-A cada abertura, o aplicativo consulta a última release estável no GitHub em segundo plano. Se houver uma versão superior, oferece abrir a página para download. Apenas enviar commits não dispara o aviso.
+A cada abertura, o aplicativo consulta a última release estável no GitHub em segundo plano. Se houver uma versão superior, pergunta se você deseja atualizar. Ao confirmar, o aplicativo baixa e verifica o executável, salva a fila e reabre com a nova versão. Apenas enviar commits não dispara o aviso.
