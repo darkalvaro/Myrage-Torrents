@@ -15,7 +15,7 @@ from pathlib import Path
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMessageBox
 
-VERSION = "6.3.0"
+VERSION = "6.3.1"
 REPO = "darkalvaro/Myrage-Torrents"
 ASSET = "Myrage-Torrents.exe"
 

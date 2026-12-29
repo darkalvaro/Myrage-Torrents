@@ -1081,15 +1081,7 @@ class Window(QMainWindow):
                 return
         try:
             length, rel = videos[index]
-            base = Path(row["dest"]).resolve(strict=True)
-            path = (base / rel).resolve(strict=True)
-            if (
-                not path.is_relative_to(base)
-                or path.suffix.lower() not in VIDEO_TYPES
-                or not path.is_file()
-                or path.stat().st_size != length
-            ):
-                raise OSError()
+            path = video_path(row["dest"], rel, length)
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
                 self.notify(
                     "Escolha um reprodutor padrão no Windows para esse formato."
@@ -1399,6 +1391,44 @@ class Window(QMainWindow):
         self.limit.blockSignals(False)
         self.worker.send("prefs", new.copy())
         self.notify("Configurações salvas.")
+
+
+def video_path(dest, rel, length):
+    import ctypes
+
+    base = Path(dest)
+    if not base.is_absolute() or Path(rel).anchor:
+        raise ValueError("Caminho inválido")
+    raw = os.path.normpath(str(base / rel))
+    prefix = "\\\\?\\"
+
+    def extended(path):
+        if path.startswith(prefix):
+            return path
+        if path.startswith("\\\\"):
+            return prefix + "UNC\\" + path[2:]
+        return prefix + path
+
+    root = Path(extended(str(base))).resolve(strict=True)
+    path = Path(extended(raw)).resolve(strict=True)
+    if (not path.is_relative_to(root) or path.suffix.lower() not in VIDEO_TYPES
+            or not path.is_file() or path.stat().st_size != length):
+        raise OSError("Vídeo inválido")
+
+    # Players without long-path support need a shorter Windows alias.
+    buffer = ctypes.create_unicode_buffer(32768)
+    if raw.startswith(prefix) or len(raw) >= 248:
+        count = ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, len(buffer))
+        if 0 < count < len(buffer):
+            short = buffer.value
+            if short.startswith(prefix + "UNC\\"):
+                short = "\\\\" + short[len(prefix + "UNC\\"):]
+            elif short.startswith(prefix):
+                short = short[len(prefix):]
+            if len(short) < 260:
+                return Path(short)
+        return path
+    return Path(raw)
 
 
 def setup(app):
