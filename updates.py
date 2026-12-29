@@ -5,7 +5,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PySide6.QtWidgets import QMessageBox
 
-VERSION = "6.1.0"
+VERSION = "6.2.0"
 REPO = "darkalvaro/Myrage-Torrents"
 
 

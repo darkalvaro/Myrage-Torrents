@@ -19,7 +19,11 @@ for fifo in (True,False):
   j.loading=True
  ids=list(m.jobs)[::1 if fifo else -1]
  first=m.jobs[ids[0]]
+ m.c["skip_enabled"]=False
  first.read_since=-100
+ m.update()
+ assert list(m.jobs)[::1 if fifo else -1]==ids
+ m.c["skip_enabled"]=True
  m.update()
  m.update()
  assert list(m.jobs)[::1 if fifo else -1]==ids[1:]+ids[:1]
@@ -30,6 +34,15 @@ for fifo in (True,False):
   for t in range(91):
    status,_=health(first,SimpleNamespace(total_payload_download=t*rate,num_peers=0,download_payload_rate=rate),t)
   assert status=={0:"Sem pares",1000:"Muito lento",100000:"Baixando"}[rate]
+ prefs=defaults|dict(idle_seconds=4,slow_seconds=7,slow_kib=10)
+ for rate, seconds, expected in [
+     (0,3,"Buscando pares"),(0,4,"Sem pares"),
+     (9000,6,"Baixando"),(9000,7,"Muito lento"),(10240,7,"Baixando")
+ ]:
+  first.samples.clear()
+  for t in range(seconds+1):
+   status,_=health(first,SimpleNamespace(total_payload_download=t*rate,num_peers=0,download_payload_rate=rate),t,prefs)
+  assert status==expected, status
 v=QueueView()
 model=Table()
 proxy=Filter()

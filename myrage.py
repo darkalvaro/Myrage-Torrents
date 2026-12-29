@@ -1318,6 +1318,27 @@ class Window(QMainWindow):
         add("limit", "Downloads simultâneos", 1, 2147483647)
         add("down", "Download em KB/s (0 = sem limite)")
         add("open", "Abrir pasta ao concluir")
+        form = page("Fila")
+        add("skip_enabled", "Pular downloads lentos ou sem dados")
+        toggle = controls["skip_enabled"]
+        for key, title, unit, maximum in (
+            ("idle_seconds", "Tempo sem receber dados", " s", 3600),
+            ("slow_seconds", "Período para medir a velocidade média", " s", 3600),
+            ("slow_kib", "Velocidade média mínima", " KiB/s", 1048576),
+        ):
+            add(key, title, 1, maximum)
+            field = controls[key]
+            field.setSuffix(unit)
+            field.setButtonSymbols(QAbstractSpinBox.UpDownArrows)
+            field.setEnabled(toggle.isChecked())
+            toggle.toggled.connect(field.setEnabled)
+        note = QLabel(
+            "Se houver outro download aguardando, o item vai para o fim da fila "
+            "quando ficar sem dados pelo tempo escolhido ou quando a média ficar "
+            "abaixo do mínimo. O progresso é mantido."
+        )
+        note.setWordWrap(True)
+        form.addRow(note)
         form = page("Conexão")
         add("port", "Porta (0 = automática)", 0, 65535)
         add("connections", "Máximo de conexões", 2, 100000)

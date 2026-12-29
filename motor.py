@@ -20,6 +20,10 @@ defaults = dict(
     pex=True,
     nat=False,
     fifo=True,
+    skip_enabled=True,
+    idle_seconds=60,
+    slow_seconds=90,
+    slow_kib=64,
     theme=0,
     tray=False,
     notify=True,
@@ -204,7 +208,8 @@ def video_list(handle):
     )
 
 
-def health(j, a, now):
+def health(j, a, now, prefs=defaults):
+    window = prefs["slow_seconds"]
     n = a.total_payload_download
     q = j.samples
     if q and (n < q[-1][1] or now - q[-1][0] > 15):
@@ -213,10 +218,10 @@ def health(j, a, now):
         j.last_data = now
     if not q or now - q[-1][0] >= 0.5 or q[-1][1] != n:
         q.append((now, n))
-    while len(q) > 1 and q[1][0] <= now - 90:
+    while len(q) > 1 and q[1][0] <= now - window:
         q.popleft()
     idle = now - j.last_data
-    if idle >= 60:
+    if idle >= prefs["idle_seconds"]:
         reason = (
             "Nenhum par conectado."
             if not a.num_peers
@@ -227,12 +232,12 @@ def health(j, a, now):
             f"{reason} Sem receber dados há {duration(idle)}. O programa continua tentando.",
         )
     span = now - q[0][0]
-    if span >= 90:
+    if span >= window:
         rate = (n - q[0][1]) / span
-        if 0 < rate < 65536:
+        if 0 < rate < prefs["slow_kib"] * 1024:
             return (
                 "Muito lento",
-                f"Média de {size(int(rate))}/s nos últimos 90 segundos. Limites de velocidade também podem afetar a taxa.",
+                f"Média de {size(int(rate))}/s nos últimos {window} segundos. Limites de velocidade também podem afetar a taxa.",
             )
     return (
         "Baixando"
@@ -394,6 +399,12 @@ class Motor(QThread):
             delta = {k: v for k, v in new.items() if old[k] != v}
             if delta:
                 self.s.apply_settings(delta)
+            if any(self.c[k] != arg[k] for k in (
+                "skip_enabled", "idle_seconds", "slow_seconds", "slow_kib"
+            )):
+                for job in self.jobs.values():
+                    job.samples.clear()
+                    job.read_since = None
             self.c = arg.copy()
             for j in self.jobs.values():
                 if j.h:
@@ -645,13 +656,13 @@ class Motor(QThread):
                 status = "Concluído"
             elif run:
                 if a:
-                    status, hint = health(j, a, time.monotonic())
+                    status, hint = health(j, a, time.monotonic(), self.c)
                 else:
                     status = "Lendo link"
             if run and not a:
                 if j.read_since is None:
                     j.read_since = time.monotonic()
-                if time.monotonic() - j.read_since >= 60:
+                if time.monotonic() - j.read_since >= self.c["idle_seconds"]:
                     slow.append(j)
             else:
                 j.read_since = None
@@ -701,7 +712,7 @@ class Motor(QThread):
                         detail = hint + "\n" + detail
                 except Exception:
                     detail = "Detalhes temporariamente indisponíveis."
-        if slow and waiting:
+        if self.c["skip_enabled"] and slow and waiting:
             skipped = slow[:waiting]
             tail = [j.id for j in skipped]
             for j in skipped:
