@@ -15,7 +15,7 @@ from pathlib import Path
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMessageBox
 
-VERSION = "6.3.1"
+VERSION = "6.3.2"
 REPO = "darkalvaro/Myrage-Torrents"
 ASSET = "Myrage-Torrents.exe"
 
@@ -75,7 +75,7 @@ def latest():
         if (asset.get("browser_download_url") == expected_url
                 and re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or "")
                 and 0 < asset.get("size", 0) <= 256 * 1024**2):
-            return asset
+            return asset | {"version": tag.lstrip("vV")}
     return None
 
 
@@ -145,7 +145,7 @@ def check(window):
             return
         box = QMessageBox(window)
         box.setWindowTitle("Atualização disponível")
-        box.setText("Deseja atualizar?")
+        box.setText(f"A versão {asset['version']} está disponível. Deseja atualizar?")
         yes = box.addButton("Sim", QMessageBox.YesRole)
         no = box.addButton("Não", QMessageBox.NoRole)
         box.setDefaultButton(no)
