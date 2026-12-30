@@ -212,6 +212,7 @@ cols = [
     "Pares",
     "Tempo restante",
     "Ações",
+    "Tentativas",
 ]
 fields = [
     "name",
@@ -224,6 +225,7 @@ fields = [
     "peers",
     "eta",
     "id",
+    "attempts",
 ]
 
 
@@ -247,10 +249,12 @@ class Table(QAbstractTableModel):
             return
         r = self.rows[i.row()]
         c = i.column()
-        v = r[fields[c]]
+        v = r.get("attempts", 0) if c == 10 else r[fields[c]]
         if role == Qt.UserRole:
             return v
         if role == Qt.ToolTipRole:
+            if c == 10:
+                return "Vezes em que o Myrage passou automaticamente para outro download."
             if c == 8:
                 return (
                     "Estimativa pela velocidade recente: " + duration(v)
@@ -325,7 +329,7 @@ class Table(QAbstractTableModel):
                 self.endInsertRows()
             elif self.rows[i] != r:
                 self.rows[i] = r
-                self.dataChanged.emit(self.index(i, 0), self.index(i, 9))
+                self.dataChanged.emit(self.index(i, 0), self.index(i, len(cols) - 1))
         if any(a["id"] != b["id"] for a, b in zip(self.rows, rows)):
             for dst, r in enumerate(rows):
                 if self.rows[dst]["id"] == r["id"]:
@@ -638,10 +642,11 @@ class Window(QMainWindow):
         header.setDefaultAlignment(Qt.AlignCenter)
         header.setFixedHeight(36)
         header.setSortIndicatorClearable(True)
-        for i, width in enumerate([230, 149, 100, 92, 105, 98, 68, 66, 136, 70]):
+        for i, width in enumerate([230, 149, 100, 92, 105, 98, 68, 66, 136, 70, 90]):
             t.setColumnWidth(i, width)
         t.hideColumn(5)
         header.moveSection(8, 3)
+        header.moveSection(header.visualIndex(10), header.visualIndex(9))
         t.setSortingEnabled(True)
         t.sortByColumn(-1, Qt.AscendingOrder)
         self.draw = Draw(t)

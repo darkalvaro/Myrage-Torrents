@@ -28,6 +28,7 @@ for fifo in (True,False):
  m.update()
  assert list(m.jobs)[::1 if fifo else -1]==ids
  assert list(m.deferred)==ids[:1]
+ assert [m.jobs[i].attempts for i in ids]==[1,0,0]
  snapshots=[]
  m.snapshot.connect(snapshots.append)
  m.update()
@@ -36,6 +37,7 @@ for fifo in (True,False):
  m.command("move",(ids[0],ids[1],True))
  assert list(m.jobs)[::1 if fifo else -1]==[ids[1],ids[0],ids[2]]
  assert not m.deferred
+ assert first.attempts==1
  for rate in (0,1000,100000):
   first.samples.clear()
   for t in range(91):

@@ -370,6 +370,7 @@ class Motor(QThread):
                                 done=j.done,
                                 name=j.name,
                                 folder=j.folder,
+                                attempts=j.attempts,
                             )
                             for j in self.jobs.values()
                         ],
@@ -382,7 +383,7 @@ class Motor(QThread):
                 "Falha ao salvar a fila. Verifique o espaço e as permissões."
             )
 
-    def add(self, link, paused=False, dest="", done=False, name="", folder=""):
+    def add(self, link, paused=False, dest="", done=False, name="", folder="", attempts=0):
         link, title = normalize(link)
         if any(j.link == link for j in self.jobs.values()):
             return False
@@ -405,6 +406,7 @@ class Motor(QThread):
             content=None,
             videos=None,
             moving=False,
+            attempts=attempts,
         )
         return True
 
@@ -783,6 +785,7 @@ class Motor(QThread):
                 dict(
                     id=j.id,
                     priority=priorities[j.id],
+                    attempts=j.attempts,
                     name=j.name,
                     status=status,
                     hint=hint,
@@ -812,10 +815,14 @@ class Motor(QThread):
         if self.c["skip_enabled"] and slow and waiting:
             skipped = slow[:waiting]
             for j in skipped:
+                j.attempts += 1
                 j.samples.clear()
                 j.read_since = None
                 self.deferred.pop(j.id, None)
                 self.deferred[j.id] = None
+            for row in rows:
+                row["attempts"] = self.jobs[row["id"]].attempts
+            self.save()
             self.notice.emit("Fim da fila por lentidão ou falta de dados: " + ", ".join(j.name for j in skipped))
         st = self.s.status()
         self.snapshot.emit(
