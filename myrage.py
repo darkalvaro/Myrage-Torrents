@@ -553,10 +553,6 @@ class Window(QMainWindow):
         )
         button(h, " Adicionar à fila", "plus", self.add, "primary")
         self.tab(0)
-        recovery = layout()
-        l.addLayout(recovery)
-        button(recovery, "Retomar de RECUPERADOS", "folder", self.recover)
-        recovery.addStretch()
         h = frame(l, gap=10)
         self.cards = []
         self.totals = []
@@ -953,59 +949,6 @@ class Window(QMainWindow):
             self.entry.clear()
         else:
             self.notify("Cole um link ou escolha um arquivo .torrent.")
-
-    def recover(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Retomar de RECUPERADOS")
-        dialog.setMinimumWidth(570)
-        content = layout(dialog, True, 16, 12)
-        form = QFormLayout()
-        content.addLayout(form)
-        source = QLineEdit()
-        source.setPlaceholderText("Cole o magnet ou escolha o arquivo .torrent")
-        row = layout()
-        row.addWidget(source)
-
-        def choose_torrent():
-            filename, _ = QFileDialog.getOpenFileName(dialog, "Escolher torrent", "", "Torrent (*.torrent)")
-            if filename:
-                source.setText(filename)
-
-        button(row, "Escolher", "folder", choose_torrent)
-        form.addRow("Magnet ou .torrent", row)
-        root = Path(self.c["folder"]) / "BAIXANDO" / "RECUPERADOS"
-        destination = QLineEdit()
-        destination.setReadOnly(True)
-        row = layout()
-        row.addWidget(destination)
-
-        def choose_destination():
-            chosen = QFileDialog.getExistingDirectory(dialog, "Escolher pasta recuperada", str(root))
-            if chosen:
-                if Path(chosen).resolve().parent != root.resolve():
-                    QMessageBox.warning(dialog, "Pasta recuperada", "Selecione uma das pastas dentro de RECUPERADOS.")
-                    return
-                destination.setText(chosen)
-
-        button(row, "Escolher", "folder", choose_destination)
-        form.addRow("Pasta recuperada", row)
-        row = layout()
-        content.addLayout(row)
-        row.addStretch()
-        button(row, "Cancelar", "close", dialog.reject)
-        confirm = button(row, "Verificar e retomar", "check", dialog.accept, "primary")
-
-        def update_button():
-            confirm.setEnabled(bool(source.text().strip() and destination.text()))
-
-        source.textChanged.connect(update_button)
-        destination.textChanged.connect(update_button)
-        update_button()
-        if dialog.exec():
-            self.search.clear()
-            self.filter(0)
-            self.worker.send("recover", (source.text().strip(), destination.text(), self.c["folder"]))
-        dialog.deleteLater()
 
     def submit(self, links):
         self.search.clear()

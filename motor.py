@@ -435,21 +435,6 @@ class Motor(QThread):
             self.notice.emit(
                 f"Adicionados: {ok}   •   Repetidos: {dup}   •   Inválidos: {bad}"
             )
-        elif op == "recover":
-            link, dest, folder = arg
-            path = Path(dest).resolve()
-            if (not path.is_dir() or not recovered_path(folder, path)
-                    or any(j.dest and Path(j.dest).resolve() == path for j in self.jobs.values())):
-                self.notice.emit("Escolha uma pasta de RECUPERADOS que ainda não esteja na fila.")
-                return
-            try:
-                added = self.add(link, dest=str(path), folder=folder)
-            except ValueError:
-                self.notice.emit("Magnet ou arquivo .torrent inválido.")
-                return
-            if not added:
-                self.notice.emit("Esse torrent já está na fila.")
-                return
         elif op == "move":
             source, target, below = arg
             if source == target or source not in self.jobs or target not in self.jobs:
