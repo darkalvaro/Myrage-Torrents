@@ -140,7 +140,12 @@ def download_folder(folder, name, key, done=False):
     return parent / f"{title} ({key[:16]})"
 
 
+def recovered_path(folder, dest):
+    return Path(dest).resolve().parent == (Path(folder) / "BAIXANDO" / "RECUPERADOS").resolve()
+
+
 def prepare(link, folder, dest):
+    recovering = bool(dest and recovered_path(folder, dest))
     p = None
     for path in (
         (
@@ -153,6 +158,9 @@ def prepare(link, folder, dest):
     ):
         try:
             p = read_saved(path, lt.read_resume_data)
+            if recovering and Path(p.save_path) != Path(dest):
+                p = None
+                continue
             break
         except Exception:
             pass
@@ -175,8 +183,10 @@ def prepare(link, folder, dest):
             p.ti = lt.torrent_info(data)
     key = str((p.ti.info_hashes() if p.ti else p.info_hashes).get_best())
     path = Path(dest) if dest else download_folder(folder, p.ti.name() if p.ti else p.name, key)
-    if dest and path.parent.name == "BAIXANDO":
-        completed = path.parent.with_name("CONCLUIDOS") / path.name
+    if recovering and re.fullmatch("[0-9a-f]{16}", path.name) and path.name != key[:16]:
+        raise ValueError("O magnet ou .torrent não corresponde à pasta escolhida.")
+    if dest and (recovering or path.parent.name == "BAIXANDO"):
+        completed = Path(folder) / "CONCLUIDOS" / path.name
         if completed.is_dir() and (not path.exists() or not any(path.iterdir())):
             path = completed
     if (
@@ -425,6 +435,21 @@ class Motor(QThread):
             self.notice.emit(
                 f"Adicionados: {ok}   •   Repetidos: {dup}   •   Inválidos: {bad}"
             )
+        elif op == "recover":
+            link, dest, folder = arg
+            path = Path(dest).resolve()
+            if (not path.is_dir() or not recovered_path(folder, path)
+                    or any(j.dest and Path(j.dest).resolve() == path for j in self.jobs.values())):
+                self.notice.emit("Escolha uma pasta de RECUPERADOS que ainda não esteja na fila.")
+                return
+            try:
+                added = self.add(link, dest=str(path), folder=folder)
+            except ValueError:
+                self.notice.emit("Magnet ou arquivo .torrent inválido.")
+                return
+            if not added:
+                self.notice.emit("Esse torrent já está na fila.")
+                return
         elif op == "move":
             source, target, below = arg
             if source == target or source not in self.jobs or target not in self.jobs:
@@ -508,6 +533,11 @@ class Motor(QThread):
                 continue
             j.loading = False
             if isinstance(r, str):
+                if r.startswith("O magnet ou .torrent não corresponde"):
+                    del self.jobs[i]
+                    self.save()
+                    self.notice.emit(r)
+                    continue
                 j.error = "Não foi possível ler o torrent. Confira o link, arquivo e pasta de destino."
                 self.notice.emit(j.error)
                 continue
@@ -677,8 +707,8 @@ class Motor(QThread):
                     j.done = True
                     self.save()
                     current = Path(j.dest)
-                    if current.parent == Path(j.folder) / "BAIXANDO":
-                        target = current.parent.with_name("CONCLUIDOS") / current.name
+                    if current.parent == Path(j.folder) / "BAIXANDO" or recovered_path(j.folder, current):
+                        target = Path(j.folder) / "CONCLUIDOS" / current.name
                         target.parent.mkdir(parents=True, exist_ok=True)
                         j.h.move_storage(str(target), lt.move_flags_t.fail_if_exist)
                         j.moving = True
