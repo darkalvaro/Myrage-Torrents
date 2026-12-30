@@ -1,4 +1,5 @@
 import hashlib, json, os, queue, threading, time, urllib.request, urllib.parse, re
+import shutil
 from pathlib import Path
 from collections import deque
 from types import SimpleNamespace
@@ -142,6 +143,28 @@ def download_folder(folder, name, key, done=False):
 
 def recovered_path(folder, dest):
     return Path(dest).resolve().parent == (Path(folder) / "BAIXANDO" / "RECUPERADOS").resolve()
+
+
+def remove_download_folder(job, jobs):
+    folder = Path(job.dest)
+    key = job.key[:16]
+    parents = (Path(job.folder) / "BAIXANDO", Path(job.folder) / "CONCLUIDOS")
+    if (
+        folder.parent in parents
+        and key and (folder.name == key or folder.name.endswith(f" ({key})"))
+        and not folder.is_symlink() and not folder.is_junction()
+        and folder.resolve() == folder.parent.resolve() / folder.name
+        and not any(other is not job and other.dest
+                    and Path(other.dest).resolve().is_relative_to(folder.resolve())
+                    for other in jobs)
+    ):
+        # Win32's extended path prefix also covers deeply nested files.
+        if folder.exists():
+            absolute = str(folder.resolve())
+            extended = "\\\\?\\UNC\\" + absolute[2:] if absolute.startswith("\\\\") else "\\\\?\\" + absolute
+            shutil.rmtree(extended)
+        return True
+    return False
 
 
 def prepare(link, folder, dest):
@@ -406,6 +429,7 @@ class Motor(QThread):
             content=None,
             videos=None,
             moving=False,
+            deleting=False,
             attempts=attempts,
         )
         return True
@@ -472,7 +496,7 @@ class Motor(QThread):
                 if not j:
                     continue
                 if op in ("remove", "delete"):
-                    if j.moving:
+                    if j.moving or j.deleting:
                         self.notice.emit("Aguarde o fim da movimentação dos arquivos.")
                         continue
                     if op == "delete" and (not j.h or not j.h.status().has_metadata):
@@ -483,10 +507,16 @@ class Motor(QThread):
                     if j.h:
                         self.pending.pop(j.h, None)
                         if op == "delete":
-                            self.deleting[j.key] = Path(j.dest)
+                            self.deleting[j.key] = j
                         self.s.remove_torrent(
                             j.h, lt.options_t.delete_files if op == "delete" else 0
                         )
+                        if op == "delete":
+                            j.h = None
+                            j.deleting = True
+                            j.paused = True
+                            j.active = False
+                            continue
                     cache(j.link).unlink(missing_ok=True)
                     backup_path(cache(j.link)).unlink(missing_ok=True)
                     del self.jobs[i]
@@ -585,22 +615,25 @@ class Motor(QThread):
                     self.save()
                     self.completed.emit(job.name, job.dest)
                 continue
-            if isinstance(a, lt.torrent_deleted_alert):
+            if isinstance(a, (lt.torrent_deleted_alert, lt.torrent_delete_failed_alert)):
                 key = str(a.info_hashes.get_best())
-                folder = self.deleting.pop(key, None)
-                if (
-                    folder
-                    and (folder.name == key[:16] or folder.name.endswith(f" ({key[:16]})"))
-                    and not any(j.dest == str(folder) for j in self.jobs.values())
-                ):
-                    try:
-                        folder.rmdir()
-                    except OSError:
-                        pass
-                self.notice.emit("Arquivos excluídos permanentemente.")
-            if isinstance(a, lt.torrent_delete_failed_alert):
-                self.deleting.pop(str(a.info_hashes.get_best()), None)
-                self.notice.emit("Não foi possível excluir todos os arquivos.")
+                job = self.deleting.pop(key, None)
+                if not job:
+                    continue
+                job.deleting = False
+                try:
+                    removed_folder = remove_download_folder(job, self.jobs.values())
+                    if not removed_folder and isinstance(a, lt.torrent_delete_failed_alert):
+                        raise OSError("Falha ao excluir arquivos do torrent")
+                    cache(job.link).unlink(missing_ok=True)
+                    backup_path(cache(job.link)).unlink(missing_ok=True)
+                except OSError:
+                    job.key = ""
+                    self.notice.emit("A exclusão ficou incompleta. O item foi mantido na fila.")
+                else:
+                    del self.jobs[job.id]
+                    self.notice.emit("Arquivos excluídos permanentemente.")
+                self.save()
             if isinstance(
                 a, (lt.save_resume_data_alert, lt.save_resume_data_failed_alert)
             ):
@@ -725,7 +758,7 @@ class Motor(QThread):
                 waiting += 1
             if run and not j.done:
                 used += 1
-            if not a and not j.loading and not j.error and self.busy < 12:
+            if not a and not j.loading and not j.deleting and not j.error and self.busy < 12:
                 self.busy += 1
                 j.loading = True
                 threading.Thread(target=self.load, args=(j,), daemon=True).start()
@@ -745,7 +778,9 @@ class Motor(QThread):
             )
             if not run or not a or j.done or checking:
                 j.samples.clear()
-            if j.error:
+            if j.deleting:
+                status = "Excluindo"
+            elif j.error:
                 status = "Erro"
             elif j.paused:
                 status = "Pausado"
