@@ -343,6 +343,7 @@ class Motor(QThread):
         self.c = c.copy()
         self.items = items
         self.jobs = {}
+        self.deferred = {}
         self.commands = queue.Queue()
         self.results = queue.Queue()
         self.busy = self.seq = 0
@@ -413,6 +414,7 @@ class Motor(QThread):
 
     def set_order(self, ids):
         self.jobs = {i: self.jobs[i] for i in (ids if self.c["fifo"] else reversed(ids))}
+        self.deferred.clear()
 
     def command(self, op, arg=None):
         if op == "quit":
@@ -454,6 +456,7 @@ class Motor(QThread):
             if any(self.c[k] != arg[k] for k in (
                 "skip_enabled", "idle_seconds", "slow_seconds", "slow_kib"
             )):
+                self.deferred.clear()
                 for job in self.jobs.values():
                     job.samples.clear()
                     job.read_since = None
@@ -486,6 +489,7 @@ class Motor(QThread):
                     backup_path(cache(j.link)).unlink(missing_ok=True)
                     del self.jobs[i]
                 elif op in ("start", "resume", "pause"):
+                    self.deferred.pop(i, None)
                     j.paused = op == "pause"
                     if not j.paused and j.error:
                         if j.h:
@@ -651,9 +655,16 @@ class Motor(QThread):
         order = list(self.jobs.values())
         if not self.c["fifo"]:
             order.reverse()
+        priorities = {job.id: index for index, job in enumerate(order)}
+        self.deferred = {
+            i: None for i in self.deferred
+            if i in self.jobs and not self.jobs[i].done and not self.jobs[i].paused
+        }
+        running_order = [job for job in order if job.id not in self.deferred]
+        running_order.extend(self.jobs[i] for i in self.deferred)
         slow = []
         waiting = 0
-        for priority, j in enumerate(order):
+        for j in running_order:
             a = j.h.status() if j.h else None
             if a:
                 if a.has_metadata:
@@ -771,7 +782,7 @@ class Motor(QThread):
             rows.append(
                 dict(
                     id=j.id,
-                    priority=priority,
+                    priority=priorities[j.id],
                     name=j.name,
                     status=status,
                     hint=hint,
@@ -800,17 +811,16 @@ class Motor(QThread):
                     detail = "Detalhes temporariamente indisponíveis."
         if self.c["skip_enabled"] and slow and waiting:
             skipped = slow[:waiting]
-            tail = [j.id for j in skipped]
             for j in skipped:
                 j.samples.clear()
                 j.read_since = None
-            self.set_order([j.id for j in order if j.id in self.jobs and j.id not in tail] + tail)
-            self.save()
+                self.deferred.pop(j.id, None)
+                self.deferred[j.id] = None
             self.notice.emit("Fim da fila por lentidão ou falta de dados: " + ", ".join(j.name for j in skipped))
         st = self.s.status()
         self.snapshot.emit(
             (
-                rows,
+                sorted(rows, key=lambda row: row["priority"]),
                 st.payload_download_rate,
                 st.payload_upload_rate,
                 st.num_peers,

@@ -609,6 +609,9 @@ class Window(QMainWindow):
         )
         box = frame(l, "box", True, 1, 0, 1)
         self.table = t = QueueView()
+        button(h, "Ordem da fila", "all",
+               lambda: t.sortByColumn(-1, Qt.AscendingOrder),
+               tip="Voltar à ordem dos downloads na fila")
         t.moved.connect(lambda move: self.worker.send("move", move))
         self.delete_shortcut = QShortcut(QKeySequence("Shift+Del"), t)
         self.delete_shortcut.setContext(Qt.WidgetShortcut)

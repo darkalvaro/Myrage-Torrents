@@ -26,9 +26,16 @@ for fifo in (True,False):
  m.c["skip_enabled"]=True
  m.update()
  m.update()
- assert list(m.jobs)[::1 if fifo else -1]==ids[1:]+ids[:1]
- m.command("move",(ids[0],ids[1],False))
  assert list(m.jobs)[::1 if fifo else -1]==ids
+ assert list(m.deferred)==ids[:1]
+ snapshots=[]
+ m.snapshot.connect(snapshots.append)
+ m.update()
+ assert [row["id"] for row in snapshots[-1][0]]==ids
+ assert [row["id"] for row in snapshots[-1][0] if row["active"]]==ids[1:2]
+ m.command("move",(ids[0],ids[1],True))
+ assert list(m.jobs)[::1 if fifo else -1]==[ids[1],ids[0],ids[2]]
+ assert not m.deferred
  for rate in (0,1000,100000):
   first.samples.clear()
   for t in range(91):
