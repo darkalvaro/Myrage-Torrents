@@ -48,8 +48,36 @@ def duration(n):
 
 def atomic(path, data):
     tmp = path.with_suffix(".tmp")
-    tmp.write_bytes(data)
+    with tmp.open("wb") as output:
+        output.write(data)
+        output.flush()
+        os.fsync(output.fileno())
     tmp.replace(path)
+
+
+def backup_path(path):
+    return path.with_suffix(path.suffix + ".bak")
+
+
+def read_saved(path, decode):
+    for candidate in (path, backup_path(path)):
+        try:
+            return decode(candidate.read_bytes())
+        except Exception:
+            if candidate == backup_path(path):
+                raise
+
+
+def save_durable(path, data, decode):
+    try:
+        previous = path.read_bytes()
+        decode(previous)
+    except Exception:
+        if not backup_path(path).exists():
+            atomic(backup_path(path), data)
+    else:
+        atomic(backup_path(path), previous)
+    atomic(path, data)
 
 
 def cache(link):
@@ -64,8 +92,8 @@ def read_state():
         root / "Myrage Torrent" / "fila.json",
         root / "FluxoTorrent" / "fila.json",
     ]:
-        if path.exists():
-            d = json.loads(path.read_text(encoding="utf8"))
+        if path.exists() or backup_path(path).exists():
+            d = read_saved(path, json.loads)
             if path.name == state.name:
                 prefs = {k: d["prefs"].get(k, v) for k, v in defaults.items()}
                 if path != state:
@@ -104,6 +132,14 @@ def normalize(link):
     raise ValueError()
 
 
+def download_folder(folder, name, key, done=False):
+    parent = Path(folder) / ("CONCLUIDOS" if done else "BAIXANDO")
+    title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")[:65].rstrip(" .")
+    if not title or Path(title).is_reserved():
+        title = "Torrent"
+    return parent / f"{title} ({key[:16]})"
+
+
 def prepare(link, folder, dest):
     p = None
     for path in (
@@ -116,7 +152,7 @@ def prepare(link, folder, dest):
         else ()
     ):
         try:
-            p = lt.read_resume_data(path.read_bytes())
+            p = read_saved(path, lt.read_resume_data)
             break
         except Exception:
             pass
@@ -138,10 +174,13 @@ def prepare(link, folder, dest):
             p = lt.add_torrent_params()
             p.ti = lt.torrent_info(data)
     key = str((p.ti.info_hashes() if p.ti else p.info_hashes).get_best())
-    path = Path(dest) if dest else Path(folder) / key[:16]
+    path = Path(dest) if dest else download_folder(folder, p.ti.name() if p.ti else p.name, key)
+    if dest and path.parent.name == "BAIXANDO":
+        completed = path.parent.with_name("CONCLUIDOS") / path.name
+        if completed.is_dir() and (not path.exists() or not any(path.iterdir())):
+            path = completed
     if (
         not dest
-        and not path.exists()
         and Path(folder) == downloads / "Myrage Torrent"
         and (downloads / "FluxoTorrent" / key[:16]).is_dir()
     ):
@@ -307,7 +346,7 @@ class Motor(QThread):
 
     def save(self):
         try:
-            atomic(
+            save_durable(
                 state,
                 json.dumps(
                     dict(
@@ -325,6 +364,7 @@ class Motor(QThread):
                         ],
                     )
                 ).encode(),
+                json.loads,
             )
         except OSError:
             self.notice.emit(
@@ -353,6 +393,7 @@ class Motor(QThread):
             samples=deque(),
             content=None,
             videos=None,
+            moving=False,
         )
         return True
 
@@ -376,6 +417,7 @@ class Motor(QThread):
                 try:
                     if self.add(link):
                         ok += 1
+                        self.save()
                     else:
                         dup += 1
                 except Exception:
@@ -415,6 +457,9 @@ class Motor(QThread):
                 if not j:
                     continue
                 if op in ("remove", "delete"):
+                    if j.moving:
+                        self.notice.emit("Aguarde o fim da movimentação dos arquivos.")
+                        continue
                     if op == "delete" and (not j.h or not j.h.status().has_metadata):
                         self.notice.emit(
                             "Aguarde os metadados antes de excluir os arquivos."
@@ -428,6 +473,7 @@ class Motor(QThread):
                             j.h, lt.options_t.delete_files if op == "delete" else 0
                         )
                     cache(j.link).unlink(missing_ok=True)
+                    backup_path(cache(j.link)).unlink(missing_ok=True)
                     del self.jobs[i]
                 elif op in ("start", "resume", "pause"):
                     j.paused = op == "pause"
@@ -478,6 +524,7 @@ class Motor(QThread):
                 j.key = key
                 self.configure(j)
                 self.save()
+                self.checkpoint()
             except Exception as e:
                 j.error = "Falha ao iniciar o torrent. " + str(e)
 
@@ -500,12 +547,29 @@ class Motor(QThread):
 
     def alerts(self):
         for a in self.s.pop_alerts():
+            if isinstance(a, (lt.storage_moved_alert, lt.storage_moved_failed_alert)):
+                job = next((j for j in self.jobs.values() if j.h == a.handle), None)
+                if job:
+                    job.moving = False
+                    if isinstance(a, lt.storage_moved_alert):
+                        old = Path(job.dest)
+                        job.dest = job.h.status().save_path
+                        if old != Path(job.dest):
+                            try:
+                                old.rmdir()
+                            except OSError:
+                                pass
+                    else:
+                        self.notice.emit("Não foi possível mover o download concluído.")
+                    self.save()
+                    self.completed.emit(job.name, job.dest)
+                continue
             if isinstance(a, lt.torrent_deleted_alert):
                 key = str(a.info_hashes.get_best())
                 folder = self.deleting.pop(key, None)
                 if (
                     folder
-                    and folder.name == key[:16]
+                    and (folder.name == key[:16] or folder.name.endswith(f" ({key[:16]})"))
                     and not any(j.dest == str(folder) for j in self.jobs.values())
                 ):
                     try:
@@ -524,7 +588,7 @@ class Motor(QThread):
                     continue
                 if isinstance(a, lt.save_resume_data_alert):
                     try:
-                        atomic(cache(link), lt.write_resume_data_buf(a.params))
+                        save_durable(cache(link), lt.write_resume_data_buf(a.params), lt.read_resume_data)
                     except OSError:
                         self.notice.emit("Não foi possível gravar o progresso.")
                 else:
@@ -612,7 +676,14 @@ class Motor(QThread):
                     j.active = False
                     j.done = True
                     self.save()
-                    self.completed.emit(j.name, j.dest)
+                    current = Path(j.dest)
+                    if current.parent == Path(j.folder) / "BAIXANDO":
+                        target = current.parent.with_name("CONCLUIDOS") / current.name
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        j.h.move_storage(str(target), lt.move_flags_t.fail_if_exist)
+                        j.moving = True
+                    else:
+                        self.completed.emit(j.name, j.dest)
                 if (
                     j.done
                     and not a.is_seeding
@@ -668,7 +739,7 @@ class Motor(QThread):
                 j.read_since = None
             if status in ("Sem pares", "Sem progresso", "Muito lento"):
                 slow.append(j)
-            if a and a.is_seeding and j.done and not j.error:
+            if a and a.is_seeding and j.done and not j.error and not j.moving:
                 if j.videos is None:
                     try:
                         j.videos = video_list(j.h)
